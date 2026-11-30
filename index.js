@@ -1,6 +1,3 @@
-import { formatReviewPrompt } from './src/cardMaking.js';
-import { mountCreatorStudio } from './src/cardMakingUi.js';
-
 const MODULE_NAME = 'lpe_creator_studio';
 const DISPLAY_TITLE = 'LPE Creator Studio';
 const MAX_SAVED_SUBMISSIONS = 20;
@@ -27,7 +24,7 @@ function saveSubmission(submission) {
     getContext().saveSettingsDebounced?.();
 }
 
-async function queueReview(payload) {
+async function queueReview(payload, formatReviewPrompt) {
     const context = getContext();
     const generate = context.generateQuietPrompt ?? globalThis.generateQuietPrompt;
     if (typeof generate !== 'function') {
@@ -40,18 +37,29 @@ function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, DISPLAY_TITLE);
 }
 
+let startup;
+
 function start() {
-    if (document.getElementById('lpe_card_making_button')) return;
-    const settings = getStudioSettings();
-    mountCreatorStudio({
-        initialDraft: settings.cardDraft,
-        saveSubmission,
-        queueReview,
-        onSubmit: () => notify('Card request saved. Choose whether to queue an AI review.', 'success'),
-        onReviewQueued: () => notify('AI review completed. The original request remains saved in Creator Studio.', 'success'),
+    startup ??= initialize().catch((error) => {
+        console.error(`[${DISPLAY_TITLE}] Initialization failed.`, error);
     });
 }
 
-if (globalThis.jQuery) globalThis.jQuery(start);
-else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+async function initialize() {
+    const [{ mountCreatorStudio }, { formatReviewPrompt }] = await Promise.all([
+        import('./src/cardMakingUi.js'),
+        import('./src/cardMaking.js'),
+    ]);
+    mountCreatorStudio({
+        initialDraft: getStudioSettings().cardDraft ?? undefined,
+        saveSubmission,
+        queueReview: (payload) => queueReview(payload, formatReviewPrompt),
+        onSubmit: () => notify('Card request saved. Choose whether to queue an AI review.', 'success'),
+        onReviewQueued: () => notify('AI review completed. The original request remains saved in Creator Studio.', 'success'),
+        onMount: (inRail) => console.info(`[${DISPLAY_TITLE}] Card Making mounted ${inRail ? 'in the LPE rail' : 'in the standalone launcher'}.`),
+    });
+}
+
+console.info(`[${DISPLAY_TITLE}] Initializing Card Making.`);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
 else start();

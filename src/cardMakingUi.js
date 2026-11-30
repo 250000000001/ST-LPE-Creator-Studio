@@ -237,6 +237,8 @@ export function mountCardMakingStudio({
     };
 }
 
+const mountedStudios = new WeakMap();
+
 export function mountCreatorStudio({
     document: documentRef = globalThis.document,
     initialDraft,
@@ -244,50 +246,44 @@ export function mountCreatorStudio({
     queueReview,
     onSubmit,
     onReviewQueued,
+    onMount,
+    MutationObserver: Observer = documentRef?.defaultView?.MutationObserver,
 } = {}) {
     if (!documentRef?.body) throw new Error('Card Making requires a document body.');
-    const existingRailNav = documentRef.querySelector('#lpe_rail .lpe-rail-nav');
-    const sidebar = existingRailNav ?? documentRef.createElement('aside');
-    if (!existingRailNav) {
-        sidebar.id = 'lpe_creator_rail';
-        sidebar.className = 'lpe-creator-rail';
-        sidebar.setAttribute('aria-label', 'Creator Studio Navigation');
-        documentRef.body.append(sidebar);
-    }
+    const existingStudio = mountedStudios.get(documentRef);
+    if (existingStudio) return existingStudio;
+
+    const sidebar = documentRef.createElement('aside');
+    sidebar.id = 'lpe_creator_rail';
+    sidebar.className = 'lpe-creator-rail';
+    sidebar.setAttribute('aria-label', 'Creator Studio Navigation');
 
     const button = documentRef.createElement('button');
     button.id = 'lpe_card_making_button';
     button.type = 'button';
-    button.className = existingRailNav ? 'lpe-rail-item lpe-creator-sidebar-button' : 'lpe-creator-sidebar-button';
+    button.className = 'lpe-creator-sidebar-button';
     button.setAttribute('aria-label', 'Card Making');
     button.setAttribute('aria-controls', 'lpe_creator_studio');
     button.setAttribute('aria-expanded', 'false');
     button.title = 'Card Making — Creator Studio';
     button.innerHTML = '<span class="lpe-rail-glyph lpe-ornament" aria-hidden="true">✦</span><span class="lpe-rail-tip">Card Making</span>';
-    sidebar.append(button);
 
     const root = documentRef.createElement('section');
     root.id = 'lpe_creator_studio';
     root.className = 'lpe-creator-studio';
     root.setAttribute('aria-label', 'Creator Studio — Card Making');
     root.hidden = true;
-    documentRef.body.append(root);
 
     function close() {
         root.hidden = true;
         root.classList.remove('is-open');
-        button.classList.remove('active');
         button.setAttribute('aria-expanded', 'false');
     }
 
     function open() {
         root.hidden = false;
         root.classList.add('is-open');
-        button.classList.add('active');
         button.setAttribute('aria-expanded', 'true');
-        for (const item of documentRef.querySelectorAll('#lpe_rail .lpe-rail-item')) {
-            if (item !== button) item.classList.remove('active');
-        }
         root.querySelector('#lpe_card_title')?.focus();
     }
 
@@ -301,19 +297,55 @@ export function mountCreatorStudio({
         onReviewQueued,
         onClose: close,
     });
-    button.addEventListener('click', () => root.hidden ? open() : close());
+    function toggle() {
+        if (root.hidden) open();
+        else close();
+    }
 
-    return {
+    let lastRailMode;
+    function reconcileLauncher() {
+        const body = documentRef.body;
+        if (!body) return;
+        const railNav = documentRef.querySelector('#lpe_rail:not([hidden]) .lpe-rail-nav');
+        const target = railNav ?? sidebar;
+        if (root.parentNode !== body) body.append(root);
+        if (!railNav && sidebar.parentNode !== body) body.append(sidebar);
+        if (button.parentNode !== target) target.append(button);
+        if (railNav) sidebar.remove();
+
+        const inRail = Boolean(railNav);
+        if (inRail !== lastRailMode) {
+            lastRailMode = inRail;
+            onMount?.(inRail);
+        }
+    }
+
+    button.addEventListener('click', toggle);
+    reconcileLauncher();
+    const observer = Observer ? new Observer(reconcileLauncher) : null;
+    observer?.observe(documentRef.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden'],
+    });
+
+    const mounted = {
         button,
         root,
         open,
         close,
         getState: studio.getState,
         destroy() {
+            observer?.disconnect();
+            button.removeEventListener('click', toggle);
             studio.destroy();
             button.remove();
             root.remove();
-            if (!existingRailNav) sidebar.remove();
+            sidebar.remove();
+            mountedStudios.delete(documentRef);
         },
     };
+    mountedStudios.set(documentRef, mounted);
+    return mounted;
 }

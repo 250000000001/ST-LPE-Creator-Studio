@@ -55,6 +55,7 @@ class FakeElement {
     getAttribute(name) { return this.attributes.get(name); }
     append(...children) {
         for (const child of children) {
+            child.remove();
             this.children.push(child);
             child.parentNode = this;
         }
@@ -87,7 +88,9 @@ class FakeDocument {
     constructor() {
         this.byId = new Map();
         this.byData = new Map();
+        this.documentElement = new FakeElement(this, 'html');
         this.body = new FakeElement(this, 'body');
+        this.documentElement.append(this.body);
         this.activeElement = null;
         this.railNav = null;
     }
@@ -110,7 +113,7 @@ class FakeDocument {
         }
     }
     querySelector(selector) {
-        if (selector === '#lpe_rail .lpe-rail-nav') return this.railNav;
+        if (selector === '#lpe_rail:not([hidden]) .lpe-rail-nav') return this.railHidden ? null : this.railNav;
         if (selector.startsWith('[data-card-option=')) return this.byData.get(`card:${selector.match(/"([^"]+)"/)[1]}`);
         if (selector.startsWith('[data-review-focus=')) return this.byData.get(`focus:${selector.match(/"([^"]+)"/)[1]}`);
         if (selector.startsWith('#')) return this.byId.get(selector.slice(1)) ?? null;
@@ -179,13 +182,12 @@ test('sidebar button activates the dedicated Card Making tab and works with or w
     const integrated = setup();
     assert.equal(integrated.document.railNav.children.includes(integrated.studio.button), true);
     assert.equal(integrated.studio.button.getAttribute('aria-label'), 'Card Making');
-    assert.match(integrated.studio.button.className, /lpe-rail-item/);
+    assert.match(integrated.studio.button.className, /lpe-creator-sidebar-button/);
     assert.equal(integrated.studio.root.hidden, true);
     await integrated.studio.button.emit('click');
     assert.equal(integrated.studio.root.hidden, false);
     assert.equal(integrated.studio.root.querySelector('#lpe_card_making_tab_button').getAttribute?.('aria-selected') ?? 'true', 'true');
-    assert.equal(integrated.studio.button.classList.contains('active'), true);
-    assert.equal(integrated.otherButton.classList.contains('active'), false);
+    assert.equal(integrated.otherButton.classList.contains('active'), true);
     assert.equal(integrated.studio.button.getAttribute('aria-expanded'), 'true');
     await integrated.studio.button.emit('click');
     assert.equal(integrated.studio.root.hidden, true);
@@ -194,6 +196,63 @@ test('sidebar button activates the dedicated Card Making tab and works with or w
     assert.equal(standalone.studio.button.parentNode.id, 'lpe_creator_rail');
     assert.match(renderCardMakingMarkup(), /id="lpe_card_making_tab"/);
     for (const option of CARD_OPTIONS) assert.match(renderCardMakingMarkup(), new RegExp(`data-card-option="${option.id}"`));
+});
+
+test('launcher follows late, rebuilt, and hidden LPE rails without remounting the form', async () => {
+    const document = new FakeDocument();
+    let onMutation;
+    let disconnected = false;
+    class Observer {
+        constructor(callback) { onMutation = callback; }
+        observe(target, options) {
+            assert.equal(target, document.documentElement);
+            assert.equal(options.childList, true);
+            assert.equal(options.subtree, true);
+            assert.deepEqual(options.attributeFilter, ['hidden']);
+        }
+        disconnect() { disconnected = true; }
+    }
+    const mountModes = [];
+    const studio = mountCreatorStudio({
+        document,
+        MutationObserver: Observer,
+        onMount: (inRail) => mountModes.push(inRail),
+    });
+    const { button, root } = studio;
+    const fallback = button.parentNode;
+    const title = root.querySelector('#lpe_card_title');
+    title.value = 'Draft in progress';
+    await button.emit('click');
+    assert.equal(root.hidden, false);
+
+    document.railNav = document.createElement('nav');
+    onMutation();
+    assert.equal(button.parentNode, document.railNav);
+    assert.equal(fallback.parentNode, undefined);
+
+    const oldNav = document.railNav;
+    document.railNav = document.createElement('nav');
+    onMutation();
+    onMutation();
+    assert.deepEqual(oldNav.children, []);
+    assert.deepEqual(document.railNav.children, [button]);
+    assert.equal(mountCreatorStudio({ document }), studio);
+
+    document.railHidden = true;
+    onMutation();
+    assert.equal(button.parentNode, fallback);
+    document.railHidden = false;
+    onMutation();
+    assert.equal(button.parentNode, document.railNav);
+    assert.deepEqual(mountModes, [false, true, false, true]);
+    assert.equal(title.value, 'Draft in progress');
+    assert.equal(root.hidden, false);
+
+    await button.emit('click');
+    assert.equal(root.hidden, true);
+    studio.destroy();
+    assert.equal(disconnected, true);
+    assert.equal(button.parentNode, undefined);
 });
 
 test('tab toggles update selection count and submit saves then opens review with the same active options', async () => {

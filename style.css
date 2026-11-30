@@ -49,7 +49,7 @@
 
 .lpe-creator-sidebar-button:hover,
 .lpe-creator-sidebar-button:focus-visible,
-.lpe-creator-sidebar-button.active {
+.lpe-creator-sidebar-button[aria-expanded="true"] {
     color: var(--lpe-accent-1);
     border-color: color-mix(in srgb, var(--lpe-accent-1) 35%, transparent);
     background: color-mix(in srgb, var(--lpe-accent-1) 12%, transparent);
