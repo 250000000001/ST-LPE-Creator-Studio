@@ -1,0 +1,60 @@
+[
+    {
+        "name": "full-card-with-review",
+        "now": "2026-12-01T10:00:00.000Z",
+        "draft": {
+            "title": "Ash & Ivy",
+            "customNotes": "Keep {{char}} honest about the curse."
+        },
+        "review": { "focus": ["characters", "bogus"], "customNotes": "Sharpen the rival." },
+        "expect": {
+            "activeSelectionIds": ["worldPremise", "characters", "rulesMechanics", "openingScene", "gameUi", "statusTracker"],
+            "submitError": null,
+            "issueCodes": [],
+            "checksOk": true,
+            "roundTrip": true,
+            "reviewStatus": "queued",
+            "reviewFocus": ["characters"],
+            "queuedCount": 1,
+            "previewIncludes": ["# Ash & Ivy", "## Characters", "Keep {{char}} honest"]
+        }
+    },
+    {
+        "name": "inert-hostile-notes",
+        "now": "2026-12-02T10:00:00.000Z",
+        "draft": {
+            "title": "<img src=x onerror=alert(1)>",
+            "selections": { "worldPremise": false, "characters": false, "rulesMechanics": false, "openingScene": false, "gameUi": true, "statusTracker": true },
+            "customNotes": "<script>alert(1)</script> art: https://example.com/x.png for {{char}}"
+        },
+        "expect": {
+            "activeSelectionIds": ["gameUi", "statusTracker"],
+            "submitError": null,
+            "issueCodes": ["MISSING_DEPENDENCY", "MISSING_DEPENDENCY", "MACRO_REQUIRES_SECTION", "ACTIVE_CONTENT", "ACTIVE_CONTENT", "EXTERNAL_REFERENCE"],
+            "checksOk": true,
+            "roundTrip": true,
+            "reviewStatus": "skipped",
+            "queuedCount": 0,
+            "previewIncludes": ["# <img src=x onerror=alert(1)>", "<script>alert(1)</script>", "## Interactive UI"],
+            "previewExcludes": ["## Characters", "## World & premise"]
+        }
+    },
+    {
+        "name": "no-sections",
+        "now": "2026-12-03T10:00:00.000Z",
+        "draft": {
+            "selections": { "worldPremise": false, "characters": false, "rulesMechanics": false, "openingScene": false, "gameUi": false, "statusTracker": false }
+        },
+        "review": { "focus": ["clarity"] },
+        "expect": {
+            "activeSelectionIds": null,
+            "submitError": "Select at least one card component before submitting.",
+            "issueCodes": ["NO_SECTIONS"],
+            "checksOk": false,
+            "roundTrip": false,
+            "reviewStatus": null,
+            "queuedCount": 0,
+            "previewIncludes": ["(no card components selected)"]
+        }
+    }
+]

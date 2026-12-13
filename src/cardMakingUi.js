@@ -5,6 +5,8 @@ import {
     getActiveSelections,
     normalizeDraft,
 } from './cardMaking.js';
+import { buildInertPreviewText, checkStaticDependencies, exportPortableJson } from './authoringTools.js';
+import { exportPackage, exportProject, exportV2Json, exportV3Png, safeFileName } from './cardCompiler.js';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -55,6 +57,23 @@ export function renderCardMakingMarkup(initialDraft = {}) {
                     <label for="lpe_card_custom_notes">Custom notes</label>
                     <textarea id="lpe_card_custom_notes" class="lpe-creator-input" rows="5" placeholder="Genre, setting details, character ideas, hard constraints, style…">${escapeHtml(draft.customNotes)}</textarea>
                 </div>
+                <section class="lpe-creator-tools" aria-labelledby="lpe_card_tools_title">
+                    <h3 id="lpe_card_tools_title" class="lpe-creator-tools-title">Preview, checks &amp; export</h3>
+                    <pre id="lpe_card_preview" class="lpe-creator-preview" tabindex="0" aria-label="Inert text preview"></pre>
+                    <ul id="lpe_card_dependency_report" class="lpe-creator-checks" aria-label="Static dependency checks" aria-live="polite"></ul>
+                    <div class="lpe-creator-tool-row">
+                        <button id="lpe_card_export" class="lpe-creator-secondary" type="button">Export Portable JSON</button>
+                        <button id="lpe_card_export_v2" class="lpe-creator-secondary" type="button" data-card-export="v2">Export ST V2 JSON</button>
+                        <button id="lpe_card_export_png" class="lpe-creator-secondary" type="button" data-card-export="v3png">Export V3 PNG</button>
+                        <button id="lpe_card_export_project" class="lpe-creator-secondary" type="button" data-card-export="project">Export Project</button>
+                        <button id="lpe_card_export_package" class="lpe-creator-secondary" type="button" data-card-export="package">Export Package</button>
+                    </div>
+                    <div class="lpe-creator-field">
+                        <label for="lpe_card_preview_png">Preview PNG <span>(optional; a built-in preview is used otherwise)</span></label>
+                        <input id="lpe_card_preview_png" class="lpe-creator-input" type="file" accept="image/png">
+                    </div>
+                    <textarea id="lpe_card_export_output" class="lpe-creator-input lpe-creator-export" rows="6" readonly hidden aria-label="Portable JSON export"></textarea>
+                </section>
                 <p id="lpe_card_form_error" class="lpe-creator-error" role="alert" hidden></p>
                 <div class="lpe-creator-submit-row">
                     <span id="lpe_card_selection_count" class="lpe-creator-count lpe-tabular">${getActiveSelections(draft).length} of ${CARD_OPTIONS.length} selected</span>
@@ -101,7 +120,9 @@ export function mountCardMakingStudio({
     queueReview,
     onSubmit,
     onReviewQueued,
+    onExport,
     onClose,
+    now = () => new Date().toISOString(),
 } = {}) {
     if (!root) throw new Error('A root element is required for Card Making.');
     root.innerHTML = renderCardMakingMarkup(initialDraft);
@@ -134,11 +155,94 @@ export function mountCardMakingStudio({
         });
     }
 
+    function syncPreview(draft = readDraft()) {
+        // textContent only: the preview is never parsed as HTML, so nothing in it can execute.
+        $('#lpe_card_preview').textContent = buildInertPreviewText(draft);
+        const report = checkStaticDependencies(draft);
+        $('#lpe_card_dependency_report').innerHTML = report.issues.length
+            ? report.issues.map((issue) => `<li class="lpe-creator-check" data-severity="${escapeHtml(issue.severity)}" data-code="${escapeHtml(issue.code)}">${escapeHtml(issue.message)}</li>`).join('')
+            : '<li class="lpe-creator-check" data-severity="ok">No dependency or portability issues found.</li>';
+        return report;
+    }
+
     function syncSelectionCount() {
-        const count = getActiveSelections(readDraft()).length;
+        const draft = readDraft();
+        const count = getActiveSelections(draft).length;
         $('#lpe_card_selection_count').textContent = `${count} of ${CARD_OPTIONS.length} selected`;
         $('#lpe_card_form_error').hidden = true;
+        $('#lpe_card_export_output').hidden = true;
+        syncPreview(draft);
     }
+
+    function onExportClick() {
+        const output = $('#lpe_card_export_output');
+        try {
+            const text = exportPortableJson(readDraft(), { exportedAt: now() });
+            output.value = text;
+            output.hidden = false;
+            $('#lpe_card_form_error').hidden = true;
+            onExport?.(text);
+            return text;
+        } catch (error) {
+            output.hidden = true;
+            const errorBox = $('#lpe_card_form_error');
+            errorBox.textContent = error.message;
+            errorBox.hidden = false;
+            return null;
+        }
+    }
+
+    function download(file) {
+        const Blob_ = documentRef?.defaultView?.Blob ?? globalThis.Blob;
+        const urlApi = documentRef?.defaultView?.URL ?? globalThis.URL;
+        if (!documentRef?.createElement || !Blob_ || !urlApi?.createObjectURL) return;
+        const url = urlApi.createObjectURL(new Blob_([file.bytes ?? file.text], { type: file.mime }));
+        const link = documentRef.createElement('a');
+        link.href = url;
+        link.download = file.filename;
+        link.click();
+        urlApi.revokeObjectURL?.(url);
+    }
+
+    async function readPreviewPng() {
+        const file = $('#lpe_card_preview_png')?.files?.[0];
+        return file ? new Uint8Array(await file.arrayBuffer()) : undefined;
+    }
+
+    async function onCardExport(kind) {
+        const errorBox = $('#lpe_card_form_error');
+        try {
+            const draft = readDraft();
+            const stamp = now();
+            const title = draft.title || 'card';
+            let file;
+            if (kind === 'v2') {
+                const out = exportV2Json(draft, { now: stamp });
+                file = { text: out.text, filename: out.filename, mime: 'application/json' };
+            } else if (kind === 'v3png') {
+                const out = exportV3Png(draft, { now: stamp, previewPng: await readPreviewPng() });
+                file = { bytes: out.bytes, filename: out.filename, mime: 'image/png' };
+            } else if (kind === 'project') {
+                file = { text: exportProject(draft, { exportedAt: stamp }), filename: safeFileName(title, 'project.json'), mime: 'application/json' };
+            } else {
+                file = { text: exportPackage(draft, { exportedAt: stamp, previewPng: await readPreviewPng() }), filename: safeFileName(title, 'lpe-package.json'), mime: 'application/json' };
+            }
+            errorBox.hidden = true;
+            download(file);
+            onExport?.(file.text ?? file.bytes, { kind, filename: file.filename });
+            return file;
+        } catch (error) {
+            errorBox.textContent = error.message;
+            errorBox.hidden = false;
+            return null;
+        }
+    }
+
+    const exportButtons = [...(root.querySelectorAll?.('[data-card-export]') ?? [])].map((button) => {
+        const handler = () => onCardExport(button.dataset.cardExport);
+        button.addEventListener('click', handler);
+        return [button, handler];
+    });
 
     function syncReviewEnabled() {
         reviewFields.disabled = !reviewEnabled.checked;
@@ -215,6 +319,7 @@ export function mountCardMakingStudio({
     reviewEnabled.addEventListener('change', syncReviewEnabled);
     queueButton.addEventListener('click', onQueueReview);
     skipButton.addEventListener('click', onSkipReview);
+    $('#lpe_card_export').addEventListener('click', onExportClick);
     $('#lpe_card_review_close').addEventListener('click', onSkipReview);
     $('#lpe_creator_close').addEventListener('click', () => onClose?.());
     root.addEventListener('keydown', onKeydown);
@@ -223,8 +328,12 @@ export function mountCardMakingStudio({
 
     return {
         openReview,
+        exportPortable: onExportClick,
+        exportCard: onCardExport,
         getState: workflow.getState,
         destroy() {
+            for (const [button, handler] of exportButtons) button.removeEventListener('click', handler);
+            $('#lpe_card_export').removeEventListener('click', onExportClick);
             form.removeEventListener('submit', onFormSubmit);
             form.removeEventListener('change', syncSelectionCount);
             form.removeEventListener('input', syncSelectionCount);
@@ -246,6 +355,7 @@ export function mountCreatorStudio({
     queueReview,
     onSubmit,
     onReviewQueued,
+    onExport,
     onMount,
     MutationObserver: Observer = documentRef?.defaultView?.MutationObserver,
 } = {}) {
@@ -295,6 +405,7 @@ export function mountCreatorStudio({
         queueReview,
         onSubmit,
         onReviewQueued,
+        onExport,
         onClose: close,
     });
     function toggle() {
@@ -336,6 +447,8 @@ export function mountCreatorStudio({
         open,
         close,
         getState: studio.getState,
+        exportPortable: studio.exportPortable,
+        exportCard: studio.exportCard,
         destroy() {
             observer?.disconnect();
             button.removeEventListener('click', toggle);

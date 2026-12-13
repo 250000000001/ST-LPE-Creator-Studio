@@ -376,3 +376,52 @@ test('Card Making CSS uses scoped LPE glass tokens, responsive layout, and reduc
     assert.match(css, /\.lpe-creator-modal/);
     assert.match(renderCardMakingMarkup(), /✦/);
 });
+
+
+test('studio shows a live inert text preview and static dependency report', async () => {
+    const { studio } = setup();
+    const preview = studio.root.querySelector('#lpe_card_preview');
+    assert.match(preview.textContent, /## World & premise/);
+    assert.match(studio.root.querySelector('#lpe_card_dependency_report').innerHTML, /data-severity="ok"/);
+
+    for (const option of CARD_OPTIONS) studio.root.querySelector(`[data-card-option="${option.id}"]`).checked = option.id === 'gameUi';
+    studio.root.querySelector('#lpe_card_custom_notes').value = '<script>alert(1)</script>';
+    await studio.root.querySelector('#lpe_card_making_form').emit('input');
+    assert.ok(preview.textContent.includes('<script>alert(1)</script>'));
+    assert.equal(preview.innerHTML, '');
+    const report = studio.root.querySelector('#lpe_card_dependency_report').innerHTML;
+    assert.match(report, /data-code="MISSING_DEPENDENCY"/);
+    assert.match(report, /data-code="ACTIVE_CONTENT"/);
+    assert.doesNotMatch(report, /<script>/);
+});
+
+test('studio exports portable JSON without submitting and reports export errors', async () => {
+    const document = new FakeDocument();
+    const exports = [];
+    const saves = [];
+    const studio = mountCreatorStudio({
+        document,
+        saveSubmission: (submission) => saves.push(submission),
+        onExport: (text) => exports.push(text),
+    });
+    studio.root.querySelector('#lpe_card_title').value = 'Portable';
+    const output = studio.root.querySelector('#lpe_card_export_output');
+    assert.equal(output.hidden, true);
+    await studio.root.querySelector('#lpe_card_export').emit('click');
+    assert.equal(output.hidden, false);
+    assert.equal(exports.length, 1);
+    assert.equal(output.value, exports[0]);
+    const bundle = JSON.parse(exports[0]);
+    assert.equal(bundle.format, 'lpe-creator-studio.card-request');
+    assert.equal(bundle.card.title, 'Portable');
+    assert.equal(saves.length, 0);
+    assert.equal(studio.getState().reviewOpen, false);
+
+    for (const option of CARD_OPTIONS) studio.root.querySelector(`[data-card-option="${option.id}"]`).checked = false;
+    await studio.root.querySelector('#lpe_card_making_form').emit('change');
+    assert.equal(output.hidden, true);
+    assert.equal(studio.exportPortable(), null);
+    assert.equal(exports.length, 1);
+    assert.match(studio.root.querySelector('#lpe_card_form_error').textContent, /at least one/);
+    studio.destroy();
+});

@@ -59,9 +59,11 @@ function start() {
 }
 
 async function initialize() {
-    const [{ mountCreatorStudio }, { formatReviewPrompt }] = await Promise.all([
+    const [{ mountCreatorStudio }, { formatReviewPrompt }, tools, compiler] = await Promise.all([
         import('./src/cardMakingUi.js'),
         import('./src/cardMaking.js'),
+        import('./src/authoringTools.js'),
+        import('./src/cardCompiler.js'),
     ]);
     const v2Api = globalThis.__lpeV2Api;
     function resolveIdentity() {
@@ -80,11 +82,31 @@ async function initialize() {
         queueReview: (payload) => queueReview(payload, formatReviewPrompt, v2Bridge, resolveIdentity),
         onSubmit: () => notify('Card request saved. Choose whether to queue an AI review.', 'success'),
         onReviewQueued: () => notify('AI review completed. The original request remains saved in Creator Studio.', 'success'),
+        onExport: (text, meta) => {
+            if (meta?.kind) {
+                notify(`Exported ${meta.filename}.`, 'success');
+                return;
+            }
+            getStudioSettings().lastPortableExport = text;
+            getContext().saveSettingsDebounced?.();
+            notify('Portable JSON export ready. Copy it from the export box.', 'success');
+        },
         onMount: (inRail) => console.info(`[${DISPLAY_TITLE}] Card Making mounted ${inRail ? 'in the LPE rail' : 'in the standalone launcher'}.`),
     });
     const api = Object.freeze({
         ...(v2Bridge ? { v2: v2Bridge } : {}),
         queueReview: payload => queueReview(payload, formatReviewPrompt, v2Bridge, resolveIdentity),
+        previewText: tools.buildInertPreviewText,
+        compileCard: compiler.compileCard,
+        exportV2Json: compiler.exportV2Json,
+        exportV3Png: compiler.exportV3Png,
+        exportProject: compiler.exportProject,
+        exportPackage: compiler.exportPackage,
+        applyMvuUpdate: compiler.applyMvuUpdate,
+        checkDependencies: tools.checkStaticDependencies,
+        exportPortableJson: tools.exportPortableJson,
+        parsePortableJson: tools.parsePortableJson,
+        replayFixture: tools.replayFixture,
     });
     globalThis.__lpeCreatorStudioApi = api;
     globalThis.__lpeCreatorStudioDispose = () => {

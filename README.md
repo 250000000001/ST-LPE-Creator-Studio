@@ -21,6 +21,10 @@ The extension is designed to work alongside [Lapis Philosophorum Engine (LPE)](h
   - add review-specific notes
   - queue the AI review, finish without review, or dismiss it cleanly
 - **Theme integration** using scoped `.lpe-creator-*` styles with Magnum Opus-style frosted glass tokens, narrow-viewport support, keyboard focus states, and reduced-motion support.
+- **Inert text preview** that updates as you type and is written via `textContent` only. Markup, macros, and scripts stay literal; control and bidi characters are neutralized. No iframe sandbox is needed.
+- **Static dependency checks** (no execution or network): section dependencies, `{{char}}`/`{{scenario}}` macros without matching sections, script-like content, and external URLs. `checkManifestDependencies` checks v2 manifest `requires`/`conflicts` (`*`, exact, `^` ranges).
+- **Portable JSON export** (`lpe-creator-studio.card-request` v1): deterministic sorted keys, check summary, and an FNV-1a checksum. `parsePortableJson` verifies and restores it.
+- **Fixture replay** (`replayFixture`) runs recorded drafts through the real workflow with an offline review stub. Fixtures live in `test/fixtures/`.
 - **Offline tests** that do not require a running SillyTavern instance.
 
 ## Installation
